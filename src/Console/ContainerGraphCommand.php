@@ -15,6 +15,8 @@ use Neo4j\LaravelBoost\ContainerGraph\ContextualBindingExtractor;
 use Neo4j\LaravelBoost\ContainerGraph\DependencyChainBuilder;
 use Neo4j\LaravelBoost\ContainerGraph\DependencyEdgeMetadataResolver;
 use Neo4j\LaravelBoost\ContainerGraph\EloquentModelEventExtractor;
+use Neo4j\LaravelBoost\ContainerGraph\EloquentModelExtractor;
+use Neo4j\LaravelBoost\ContainerGraph\EloquentRelationExtractor;
 use Neo4j\LaravelBoost\ContainerGraph\EventListenerExtractor;
 use Neo4j\LaravelBoost\ContainerGraph\JobHandlerExtractor;
 use Neo4j\LaravelBoost\ContainerGraph\MailableExtractor;
@@ -79,6 +81,8 @@ class ContainerGraphCommand extends Command
         private ArtisanCommandExtractor $artisanCommandExtractor,
         private ServiceProviderExtractor $serviceProviderExtractor,
         private EloquentModelEventExtractor $eloquentModelEventExtractor,
+        private EloquentModelExtractor $eloquentModelExtractor,
+        private EloquentRelationExtractor $eloquentRelationExtractor,
     ) {
         parent::__construct();
     }
@@ -170,6 +174,26 @@ class ContainerGraphCommand extends Command
             $concreteClasses,
             $this->classNamesFromModelEventRows($modelEventRows),
         );
+        // Expand related Eloquent models until the class set stabilizes so every
+        // related target that is itself a model gets is_eloquent_model.
+        $eloquentModelRows = [];
+        $eloquentRelationRows = [];
+        do {
+            $classCountBefore = count($concreteClasses);
+            $eloquentModelRows = $this->eloquentModelExtractor->extract($concreteClasses);
+            $eloquentRelationRows = $this->eloquentRelationExtractor->extract(
+                array_map(static fn (array $row): string => $row['key'], $eloquentModelRows),
+            );
+            $concreteClasses = $this->mergeClassLists(
+                $concreteClasses,
+                $this->classNamesFromEloquentRelationRows($eloquentRelationRows),
+            );
+        } while (count($concreteClasses) > $classCountBefore);
+
+        $eloquentModelRows = $this->eloquentModelExtractor->extract($concreteClasses);
+        $eloquentRelationRows = $this->eloquentRelationExtractor->extract(
+            array_map(static fn (array $row): string => $row['key'], $eloquentModelRows),
+        );
         [$constructorDependencyRows, $constructorUnresolvedRows] = $this->extractConstructorDependencyRows($concreteClasses);
         [$methodInjectionRows, $methodInjectionUnresolvedRows] = $this->methodInjectionExtractor->extract($concreteClasses);
         $dependencyRows = $this->uniqueRows(array_merge($constructorDependencyRows, $methodInjectionRows));
@@ -214,6 +238,8 @@ class ContainerGraphCommand extends Command
         $this->line('- Route middleware links: '.count($routeMiddlewareRows));
         $this->line('- Event listeners: '.count($eventRows));
         $this->line('- Model events: '.count($modelEventRows));
+        $this->line('- Eloquent models: '.count($eloquentModelRows));
+        $this->line('- Eloquent relations: '.count($eloquentRelationRows));
         $this->line('- Jobs: '.count($jobRows));
         $this->line('- Queue connections: '.count($queueConnectionRows));
         $this->line('- Scheduled tasks: '.count($scheduledTaskRows));
@@ -241,7 +267,7 @@ class ContainerGraphCommand extends Command
         $this->line('- Unresolved dependencies: '.count($unresolvedRows));
 
         if ($this->option('print-cypher')) {
-            $this->printSampleParams($instanceRows, $bindingRows, $dependencyChainRows, $contextualBindingRows, $routeRows, $routeMiddlewareRows, $eventRows, $jobRows, $queueConnectionRows, $scheduledTaskRows, $authProviderRows, $authGuardRows, $passwordBrokerRows, $policyRows, $gateAbilityRows, $notificationRows, $notificationChannelRows, $notificationUsesChannelRows, $mailerRows, $mailableRows, $broadcastConnectionRows, $broadcastChannelRows, $artisanCommandRows, $serviceProviderRows, $serviceProviderRegistersRows, $modelEventRows);
+            $this->printSampleParams($instanceRows, $bindingRows, $dependencyChainRows, $contextualBindingRows, $routeRows, $routeMiddlewareRows, $eventRows, $jobRows, $queueConnectionRows, $scheduledTaskRows, $authProviderRows, $authGuardRows, $passwordBrokerRows, $policyRows, $gateAbilityRows, $notificationRows, $notificationChannelRows, $notificationUsesChannelRows, $mailerRows, $mailableRows, $broadcastConnectionRows, $broadcastChannelRows, $artisanCommandRows, $serviceProviderRows, $serviceProviderRegistersRows, $modelEventRows, $eloquentModelRows, $eloquentRelationRows);
         }
 
         if ($this->option('dry-run')) {
@@ -265,7 +291,7 @@ class ContainerGraphCommand extends Command
 
         try {
             $writer->connect();
-            $writer->write($instanceRows, $bindingRows, $dependencyChainRows, $contextualBindingRows, $routeRows, $routeMiddlewareRows, $eventRows, $jobRows, $queueConnectionRows, $scheduledTaskRows, $authProviderRows, $authGuardRows, $passwordBrokerRows, $policyRows, $gateAbilityRows, $notificationRows, $notificationChannelRows, $notificationUsesChannelRows, $mailerRows, $mailableRows, $broadcastConnectionRows, $broadcastChannelRows, $artisanCommandRows, $serviceProviderRows, $serviceProviderRegistersRows, $modelEventRows);
+            $writer->write($instanceRows, $bindingRows, $dependencyChainRows, $contextualBindingRows, $routeRows, $routeMiddlewareRows, $eventRows, $jobRows, $queueConnectionRows, $scheduledTaskRows, $authProviderRows, $authGuardRows, $passwordBrokerRows, $policyRows, $gateAbilityRows, $notificationRows, $notificationChannelRows, $notificationUsesChannelRows, $mailerRows, $mailableRows, $broadcastConnectionRows, $broadcastChannelRows, $artisanCommandRows, $serviceProviderRows, $serviceProviderRegistersRows, $modelEventRows, $eloquentModelRows, $eloquentRelationRows);
         } catch (Throwable $e) {
             $this->warn(Neo4jMcpHealth::noInstanceFoundMessage());
             $this->error('Failed to write container graph: '.$e->getMessage());
@@ -753,6 +779,23 @@ class ContainerGraphCommand extends Command
     }
 
     /**
+     * @param  array<int, array{model: string, related: string, resolved: bool}>  $eloquentRelationRows
+     * @return array<int, string>
+     */
+    private function classNamesFromEloquentRelationRows(array $eloquentRelationRows): array
+    {
+        $classes = [];
+
+        foreach ($eloquentRelationRows as $row) {
+            if (($row['resolved'] ?? false) && ($row['related'] ?? '') !== '' && class_exists($row['related'])) {
+                $classes[] = $row['related'];
+            }
+        }
+
+        return array_values(array_unique($classes));
+    }
+
+    /**
      * @param  array<int, array{key: string, name: string, model: string, model_kind: string, identifier: string, identifier_kind: string, action: string}>  $policyRows
      * @return array<int, string>
      */
@@ -972,6 +1015,8 @@ class ContainerGraphCommand extends Command
      * @param  array<int, array{key: string, name: string, deferred: bool, loaded: bool, source: string}>  $serviceProviderRows
      * @param  array<int, array{provider_key: string, abstract: string, abstract_kind: string, type: string, via: string}>  $serviceProviderRegistersRows
      * @param  array<int, array{key: string, name: string, lifecycle: string, source: string, model: string, model_kind: string, identifier: string, identifier_kind: string, action: string, event_class: string, event_class_kind: string}>  $modelEventRows
+     * @param  array<int, array{key: string, name: string, table: string, source: string, file: string, kind: string, casts: string, scopes: string, accessors: string}>  $eloquentModelRows
+     * @param  array<int, array{model: string, model_kind: string, method: string, type: string, related: string, related_kind: string, resolved: bool, reason: string, file: string, line: int}>  $eloquentRelationRows
      */
     private function printSampleParams(
         array $instanceRows,
@@ -1000,6 +1045,8 @@ class ContainerGraphCommand extends Command
         array $serviceProviderRows = [],
         array $serviceProviderRegistersRows = [],
         array $modelEventRows = [],
+        array $eloquentModelRows = [],
+        array $eloquentRelationRows = [],
     ): void {
         $this->line('');
         $this->line('Sample params:');
@@ -1011,6 +1058,8 @@ class ContainerGraphCommand extends Command
         $this->line('- route_middleware: '.json_encode(array_slice($routeMiddlewareRows, 0, 2), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
         $this->line('- events: '.json_encode(array_slice($eventRows, 0, 2), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
         $this->line('- model_events: '.json_encode(array_slice($modelEventRows, 0, 2), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+        $this->line('- eloquent_models: '.json_encode(array_slice($eloquentModelRows, 0, 2), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+        $this->line('- eloquent_relations: '.json_encode(array_slice($eloquentRelationRows, 0, 2), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
         $this->line('- jobs: '.json_encode(array_slice($jobRows, 0, 2), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
         $this->line('- queue_connections: '.json_encode(array_slice($queueConnectionRows, 0, 2), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
         $this->line('- scheduled_tasks: '.json_encode(array_slice($scheduledTaskRows, 0, 2), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));

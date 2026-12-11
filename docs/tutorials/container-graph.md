@@ -4,7 +4,7 @@
 
 Laravel’s service container records how abstractions bind to implementations and how classes receive constructor dependencies. Route handlers, middleware, events, jobs, queue connections, and scheduled (cron) tasks sit on top of that wiring. The result is usually scattered across service providers, type-hints, route files, and the console kernel—hard to see as a whole when debugging “what injects into X?” or “which middleware runs on this route?” or “what does this cron job call?”
 
-Neo4j Boost can **export** that runtime wiring into Neo4j as a graph, then let you explore it in Neo4j Browser or via the MCP tool `get-class-dependency-graph`.
+Neo4j Boost can **export** that runtime wiring into Neo4j as a graph, then let you explore it in Neo4j Browser or via the MCP tools `get-class-dependency-graph` and `get-eloquent-model-graph` (Application Model Intelligence).
 
 This is an **advanced** workflow. Complete [Getting Started](getting-started.md) (and ideally [Using Neo4j MCP Tools in Cursor](cursor-mcp-tools.md)) first so Neo4j is reachable and Cursor MCP works if you want the AI path.
 
@@ -56,6 +56,7 @@ Details: [README – Exploring Your Container Dependency Graph](../../README.md#
 15. **Constructor and method-injection dependencies** for concrete classes
 16. **Optional static-scan edges** when `NEO4J_CONTAINER_GRAPH_STATIC_SCAN_PATHS` is set
 17. **Project classes** discovered from production PSR-4 autoload paths in `composer.json` (not `autoload-dev`)
+18. **Eloquent models and relationships** (Application Model Intelligence): models subclassing `Illuminate\Database\Eloquent\Model` are marked on `:Abstract` (`is_eloquent_model`, `table`, `source`, `file`) with `ELOQUENT_RELATION` edges for statically resolved `hasMany` / `belongsTo` / morph / through relations. Query via MCP tool `get-eloquent-model-graph`.
 
 ### Runtime node labels
 
@@ -83,7 +84,7 @@ Details: [README – Exploring Your Container Dependency Graph](../../README.md#
 | `:Middleware` | `key` | Middleware after alias/group expansion. `name` matches `key` for Browser captions. |
 | `:Instance` | `name` | Concrete class inspected from the container / PSR-4 scan |
 | `:Dependency` | `key` | A dependency occurrence on an instance |
-| `:Abstract` | `name` | Container lookup key (class, interface, or alias) for handlers, middleware, listeners, jobs, mailables, scheduled tasks, auth models, policies, Gate abilities, notifications, channels, broadcast channels, Artisan commands, service provider registrations, dependencies, and bindings. `kind` is `Class`, `Interface`, or `AbstractType`. |
+| `:Abstract` | `name` | Container lookup key (class, interface, or alias) for handlers, middleware, listeners, jobs, mailables, scheduled tasks, auth models, policies, Gate abilities, notifications, channels, broadcast channels, Artisan commands, service provider registrations, dependencies, bindings, and Eloquent models. `kind` is `Class`, `Interface`, or `AbstractType`. Eloquent models also set `is_eloquent_model`, `table`, `source`, and `file`. |
 
 Bindings use `BINDS_TO` between `:Abstract` nodes.
 
@@ -115,11 +116,13 @@ Bindings use `BINDS_TO` between `:Abstract` nodes.
 (:ModelEvent)-[:HANDLED_BY {action}]->(:Abstract)-[:RESOLVES_TO {lifetime}]->(:Instance)  # class observer
 (:ModelEvent)-[:FOR_MODEL]->(:Abstract)  # Eloquent model
 (:ModelEvent)-[:DISPATCHES]->(:Abstract)  # $dispatchesEvents target
+(:Abstract {is_eloquent_model})-[:ELOQUENT_RELATION {method,type,resolved}]->(:Abstract)  # Application Model Intelligence
 ```
 
 | Type | Meaning | Properties |
 |------|---------|------------|
 | `HANDLED_BY` | Route action → controller/invokable, Event → listener class, ModelEvent → observer class, Job → handler class, Mailable → mailable class, BroadcastChannel → channel class, ScheduledTask → command/job/callable class, ArtisanCommand → command class, Policy → policy class, GateAbility → ability class, or Notification → notification class | `action` on Event/ModelEvent/Job/Mailable/BroadcastChannel/ScheduledTask/ArtisanCommand/Policy/GateAbility/Notification edges |
+| `ELOQUENT_RELATION` | Eloquent model → related model (static discovery) | `method`, `type` (`hasMany`/`belongsTo`/…), `resolved`, `reason`, `file`, `line` |
 | `USES_MIDDLEWARE` | Route → middleware in pipeline order | `order`, `parameters` (e.g. `auth:api` → `parameters: api`) |
 | `USES_CONNECTION` | Job or Mailable → configured queue connection | — |
 | `USES_MAILER` | Mailable → configured mailer | — |

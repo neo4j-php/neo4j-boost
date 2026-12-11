@@ -44,6 +44,9 @@ final class GraphCompleteness
             'Broadcast channel closure callbacks export as BroadcastChannel nodes without HANDLED_BY; class-based channel auth uses join() (channel-binding parameters are not method injection).',
             'Closure Artisan commands (Artisan::command()) export as ArtisanCommand nodes without HANDLED_BY; aliases are stored as a property, not separate nodes.',
             'ServiceProvider REGISTERS edges come from $bindings / $singletons, deferred provides(), and literal-key bind/singleton/scoped/instance calls in register(); bindings with dynamic keys or made outside register() are not attributed to a provider.',
+            'Eloquent relationships are discovered statically from returned method bodies ($this->hasMany(Order::class), static::class, Concord-style FooProxy::modelClass(), return types, parent/trait methods, etc.); other dynamic related expressions and morphTo targets are recorded as unresolved.',
+            'Eloquent model casts() method bodies are not executed; only $casts defaults and the presence of casts() are recorded.',
+            'Application classes that "use" a model are inferred from DEPENDS_ON / IDENTIFIED_AS edges, not from every type-hint or import in PHP sources.',
         ];
     }
 

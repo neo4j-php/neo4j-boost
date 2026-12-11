@@ -93,6 +93,12 @@ class RecordingContainerGraphWriter extends ContainerGraphWriter
     /** @var array<int, array{key: string, name: string, lifecycle: string, source: string, model: string, model_kind: string, identifier: string, identifier_kind: string, action: string, event_class: string, event_class_kind: string}> */
     public array $modelEventRows = [];
 
+    /** @var array<int, array{key: string, name: string, table: string, source: string, file: string, kind: string, casts: string, scopes: string, accessors: string}> */
+    public array $eloquentModelRows = [];
+
+    /** @var array<int, array{model: string, model_kind: string, method: string, type: string, related: string, related_kind: string, resolved: bool, reason: string, file: string, line: int}> */
+    public array $eloquentRelationRows = [];
+
     public function connect(): void
     {
         // No Neo4j required in tests.
@@ -125,6 +131,8 @@ class RecordingContainerGraphWriter extends ContainerGraphWriter
      * @param  array<int, array{key: string, name: string, deferred: bool, loaded: bool, source: string}>  $serviceProviderRows
      * @param  array<int, array{provider_key: string, abstract: string, abstract_kind: string, type: string, via: string}>  $serviceProviderRegistersRows
      * @param  array<int, array{key: string, name: string, lifecycle: string, source: string, model: string, model_kind: string, identifier: string, identifier_kind: string, action: string, event_class: string, event_class_kind: string}>  $modelEventRows
+     * @param  array<int, array{key: string, name: string, table: string, source: string, file: string, kind: string, casts: string, scopes: string, accessors: string}>  $eloquentModelRows
+     * @param  array<int, array{model: string, model_kind: string, method: string, type: string, related: string, related_kind: string, resolved: bool, reason: string, file: string, line: int}>  $eloquentRelationRows
      */
     public function write(
         array $instanceRows,
@@ -153,6 +161,8 @@ class RecordingContainerGraphWriter extends ContainerGraphWriter
         array $serviceProviderRows = [],
         array $serviceProviderRegistersRows = [],
         array $modelEventRows = [],
+        array $eloquentModelRows = [],
+        array $eloquentRelationRows = [],
     ): void {
         $this->instanceRows = $instanceRows;
         $this->bindingRows = $bindingRows;
@@ -180,6 +190,8 @@ class RecordingContainerGraphWriter extends ContainerGraphWriter
         $this->serviceProviderRows = $serviceProviderRows;
         $this->serviceProviderRegistersRows = $serviceProviderRegistersRows;
         $this->modelEventRows = $modelEventRows;
+        $this->eloquentModelRows = $eloquentModelRows;
+        $this->eloquentRelationRows = $eloquentRelationRows;
     }
 
     /**

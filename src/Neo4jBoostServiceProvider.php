@@ -6,6 +6,7 @@ use Illuminate\Database\DatabaseManager;
 use Illuminate\Support\ServiceProvider;
 use Neo4j\LaravelBoost\Boost\Tools\ContributeGraphKnowledgeTool;
 use Neo4j\LaravelBoost\Boost\Tools\GetClassDependencyGraphTool;
+use Neo4j\LaravelBoost\Boost\Tools\GetEloquentModelGraphTool;
 use Neo4j\LaravelBoost\Boost\Tools\GetSchemaTool;
 use Neo4j\LaravelBoost\Boost\Tools\ListGdsProceduresTool;
 use Neo4j\LaravelBoost\Boost\Tools\ReadCypherTool;
@@ -28,6 +29,8 @@ use Neo4j\LaravelBoost\ContainerGraph\ContextualGiveResolver;
 use Neo4j\LaravelBoost\ContainerGraph\DependencyChainBuilder;
 use Neo4j\LaravelBoost\ContainerGraph\DependencyEdgeMetadataResolver;
 use Neo4j\LaravelBoost\ContainerGraph\EloquentModelEventExtractor;
+use Neo4j\LaravelBoost\ContainerGraph\EloquentModelExtractor;
+use Neo4j\LaravelBoost\ContainerGraph\EloquentRelationExtractor;
 use Neo4j\LaravelBoost\ContainerGraph\EventListenerExtractor;
 use Neo4j\LaravelBoost\ContainerGraph\JobHandlerExtractor;
 use Neo4j\LaravelBoost\ContainerGraph\MailableExtractor;
@@ -103,6 +106,9 @@ class Neo4jBoostServiceProvider extends ServiceProvider
         $this->app->singleton(RouteMiddlewareExtractor::class);
         $this->app->singleton(EventListenerExtractor::class);
         $this->app->singleton(EloquentModelEventExtractor::class);
+        $this->app->singleton(EloquentModelExtractor::class);
+        $this->app->singleton(EloquentRelationExtractor::class);
+        $this->app->singleton(EloquentModelGraphReader::class);
         $this->app->singleton(JobHandlerExtractor::class);
         $this->app->singleton(QueueConnectionExtractor::class);
         $this->app->singleton(ScheduledTaskExtractor::class);
@@ -189,6 +195,7 @@ class Neo4jBoostServiceProvider extends ServiceProvider
         $ourTools = [
             GetSchemaTool::class,
             GetClassDependencyGraphTool::class,
+            GetEloquentModelGraphTool::class,
             ContributeGraphKnowledgeTool::class,
             ReadCypherTool::class,
             WriteCypherTool::class,

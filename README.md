@@ -119,6 +119,7 @@ The assistant gets these tools next to your usual Boost tools:
 | `read-cypher` | Run read-only Cypher queries |
 | `write-cypher` | Create and update data |
 | `get-class-dependency-graph` | Trace what a class depends on, and what depends on it |
+| `get-eloquent-model-graph` | Show Eloquent model relationships, observers, and which classes use the model |
 | `contribute-graph-knowledge` | Record wiring it discovered so the graph gets smarter |
 | `list-gds-procedures` | Discover Graph Data Science algorithms (needs the [GDS plugin](#graph-data-science-gds-plugin)) |
 
@@ -256,9 +257,16 @@ What ends up in the graph:
 (:ModelEvent)-[:HANDLED_BY]->(:Abstract)
 (:ModelEvent)-[:FOR_MODEL]->(:Abstract)
 (:ModelEvent)-[:DISPATCHES]->(:Abstract)
+(:Abstract {is_eloquent_model})-[:ELOQUENT_RELATION {method,type}]->(:Abstract)
 ```
 
 `:Abstract` is the container lookup key (the same idea as `make($abstract)`), with a `kind` property (`Class` / `Interface` / `AbstractType`). Bindings use `BINDS_TO` between abstracts.
+
+**Application Model Intelligence** discovers Eloquent models and their relationships (`hasMany`, `belongsTo`, `belongsToMany`, morph relations, and more) statically from your PHP source, then stores them on the same `:Abstract` nodes via `ELOQUENT_RELATION` edges. Ask your assistant, or call **`get-eloquent-model-graph`**:
+
+```json
+{ "class": "App\\Models\\Order", "direction": "both" }
+```
 
 Then ask your assistant, or call **`get-class-dependency-graph`** directly:
 
@@ -385,6 +393,14 @@ MATCH (e:ModelEvent)-[:FOR_MODEL]->(m:Abstract)
 OPTIONAL MATCH (e)-[:HANDLED_BY]->(observer:Abstract)
 OPTIONAL MATCH (e)-[:DISPATCHES]->(event:Abstract)
 RETURN e, m, observer, event
+LIMIT 50
+```
+
+**Eloquent model relationships**
+
+```cypher
+MATCH (m:Abstract {is_eloquent_model: true})-[r:ELOQUENT_RELATION]->(related:Abstract)
+RETURN m.name AS model, r.method AS method, r.type AS type, related.name AS related
 LIMIT 50
 ```
 
