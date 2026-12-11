@@ -83,6 +83,8 @@ class ContainerGraphWriter
      * @param  array<int, array{key: string, name: string, deferred: bool, loaded: bool, source: string}>  $serviceProviderRows
      * @param  array<int, array{provider_key: string, abstract: string, abstract_kind: string, type: string, via: string}>  $serviceProviderRegistersRows
      * @param  array<int, array{key: string, name: string, lifecycle: string, source: string, model: string, model_kind: string, identifier: string, identifier_kind: string, action: string, event_class: string, event_class_kind: string}>  $modelEventRows
+     * @param  array<int, array{key: string, name: string, table: string, source: string, file: string, kind: string, casts: string, scopes: string, accessors: string}>  $eloquentModelRows
+     * @param  array<int, array{model: string, model_kind: string, method: string, type: string, related: string, related_kind: string, resolved: bool, reason: string, file: string, line: int}>  $eloquentRelationRows
      */
     public function write(
         array $instanceRows,
@@ -111,6 +113,8 @@ class ContainerGraphWriter
         array $serviceProviderRows = [],
         array $serviceProviderRegistersRows = [],
         array $modelEventRows = [],
+        array $eloquentModelRows = [],
+        array $eloquentRelationRows = [],
     ): void {
         $this->validateBindingRows($bindingRows);
         $this->validateDependencyChainRows($dependencyChainRows);
@@ -136,6 +140,8 @@ class ContainerGraphWriter
         $this->validateArtisanCommandRows($artisanCommandRows);
         $this->validateServiceProviderRows($serviceProviderRows, $serviceProviderRegistersRows);
         $this->validateModelEventRows($modelEventRows);
+        $this->validateEloquentModelRows($eloquentModelRows);
+        $this->validateEloquentRelationRows($eloquentRelationRows);
 
         $this->ensureConstraints();
         $this->table(self::LEGACY_IDENTIFIER_LABEL)->delete();
@@ -166,6 +172,7 @@ class ContainerGraphWriter
         $this->writeArtisanCommands($artisanCommandRows);
         $this->writeServiceProviders($serviceProviderRows, $serviceProviderRegistersRows);
         $this->writeModelEvents($modelEventRows);
+        $this->writeEloquentModels($eloquentModelRows, $eloquentRelationRows);
     }
 
     private function table(string $label): Neo4jQueryBuilder
@@ -752,6 +759,9 @@ class ContainerGraphWriter
      */
     private function writeEvents(array $eventRows): void
     {
+        // Full replace so removed listeners (and legacy eloquent.* Event nodes) do not linger.
+        $this->table(RuntimeGraphModel::LABEL_EVENT)->delete();
+
         $byKey = [];
         foreach ($eventRows as $row) {
             $byKey[$row['key']]['row'] = $row;
@@ -761,7 +771,6 @@ class ContainerGraphWriter
         }
 
         foreach ($byKey as $key => $group) {
-            EventNode::whereKey($key)->delete();
             $event = EventNode::create(['key' => $key, 'name' => $group['row']['name']]);
 
             foreach ($group['listeners'] ?? [] as $identifier => $listener) {
@@ -1093,6 +1102,9 @@ class ContainerGraphWriter
      */
     private function writeModelEvents(array $modelEventRows): void
     {
+        // Full replace so removed observers / lifecycle wiring do not leave orphan ModelEvent nodes.
+        $this->table(RuntimeGraphModel::LABEL_MODEL_EVENT)->delete();
+
         $byKey = [];
         foreach ($modelEventRows as $row) {
             $byKey[$row['key']]['row'] = $row;
@@ -1110,7 +1122,6 @@ class ContainerGraphWriter
         }
 
         foreach ($byKey as $key => $group) {
-            ModelEventNode::whereKey($key)->delete();
             $event = ModelEventNode::create([
                 'key' => $key,
                 'name' => $group['row']['name'],
@@ -1129,6 +1140,111 @@ class ContainerGraphWriter
             foreach ($group['dispatches'] ?? [] as $eventClass => $dispatched) {
                 AbstractNode::ensure($eventClass, $dispatched['event_class_kind']);
                 $event->dispatches()->attach($eventClass);
+            }
+        }
+    }
+
+    /**
+     * Mark Abstract nodes as Eloquent models and replace ELOQUENT_RELATION edges.
+     *
+     * @param  array<int, array{key: string, name: string, table: string, source: string, file: string, kind: string, casts: string, scopes: string, accessors: string}>  $eloquentModelRows
+     * @param  array<int, array{model: string, model_kind: string, method: string, type: string, related: string, related_kind: string, resolved: bool, reason: string, file: string, line: int}>  $eloquentRelationRows
+     */
+    private function writeEloquentModels(array $eloquentModelRows, array $eloquentRelationRows): void
+    {
+        $this->connection->run(
+            'MATCH (a:'.RuntimeGraphModel::LABEL_ABSTRACT.')-[r:'.RuntimeGraphModel::REL_ELOQUENT_RELATION.']->() DELETE r'
+        );
+        $this->connection->run(
+            <<<'CYPHER'
+MATCH (a:Abstract)
+WHERE a.is_eloquent_model = true OR a.unresolved_relations IS NOT NULL
+REMOVE a.is_eloquent_model, a.table, a.source, a.file, a.casts, a.scopes, a.accessors, a.unresolved_relations
+CYPHER
+        );
+
+        $unresolvedByModel = [];
+        foreach ($eloquentRelationRows as $row) {
+            if (! $row['resolved'] || $row['related'] === '') {
+                $unresolvedByModel[$row['model']][] = $row['method'].':'.$row['type'].($row['reason'] !== '' ? ' ('.$row['reason'].')' : '');
+            }
+        }
+
+        foreach ($eloquentModelRows as $row) {
+            AbstractNode::updateOrCreate(
+                ['name' => $row['key']],
+                [
+                    'kind' => $row['kind'],
+                    'is_eloquent_model' => true,
+                    'table' => $row['table'],
+                    'source' => $row['source'],
+                    'file' => $row['file'],
+                    'casts' => $row['casts'],
+                    'scopes' => $row['scopes'],
+                    'accessors' => $row['accessors'],
+                    'unresolved_relations' => isset($unresolvedByModel[$row['key']])
+                        ? implode('|', $unresolvedByModel[$row['key']])
+                        : '',
+                ],
+            );
+        }
+
+        foreach ($eloquentRelationRows as $row) {
+            if (! $row['resolved'] || $row['related'] === '') {
+                continue;
+            }
+
+            AbstractNode::ensure($row['model'], $row['model_kind'] !== '' ? $row['model_kind'] : 'Class');
+            AbstractNode::ensure($row['related'], $row['related_kind'] !== '' ? $row['related_kind'] : 'Class');
+
+            $from = AbstractNode::query()->whereKey($row['model'])->first();
+            if ($from === null) {
+                continue;
+            }
+
+            $from->eloquentRelations()->attach($row['related'], [
+                'method' => $row['method'],
+                'type' => $row['type'],
+                'resolved' => true,
+                'reason' => $row['reason'],
+                'file' => $row['file'],
+                'line' => $row['line'],
+            ]);
+        }
+    }
+
+    /**
+     * @param  array<int, array{key: string, name: string, table: string, source: string, file: string, kind: string, casts: string, scopes: string, accessors: string}>  $eloquentModelRows
+     */
+    private function validateEloquentModelRows(array $eloquentModelRows): void
+    {
+        foreach ($eloquentModelRows as $row) {
+            foreach (['key', 'name', 'table', 'source', 'file', 'kind', 'casts', 'scopes', 'accessors'] as $key) {
+                if (! array_key_exists($key, $row) || ! is_string($row[$key])) {
+                    throw new \InvalidArgumentException("Eloquent model row is missing string {$key}");
+                }
+            }
+        }
+    }
+
+    /**
+     * @param  array<int, array{model: string, model_kind: string, method: string, type: string, related: string, related_kind: string, resolved: bool, reason: string, file: string, line: int}>  $eloquentRelationRows
+     */
+    private function validateEloquentRelationRows(array $eloquentRelationRows): void
+    {
+        foreach ($eloquentRelationRows as $row) {
+            foreach (['model', 'model_kind', 'method', 'type', 'related', 'related_kind', 'reason', 'file'] as $key) {
+                if (! array_key_exists($key, $row) || ! is_string($row[$key])) {
+                    throw new \InvalidArgumentException("Eloquent relation row is missing string {$key}");
+                }
+            }
+
+            if (! array_key_exists('resolved', $row) || ! is_bool($row['resolved'])) {
+                throw new \InvalidArgumentException('Eloquent relation row is missing boolean resolved');
+            }
+
+            if (! array_key_exists('line', $row) || ! is_int($row['line'])) {
+                throw new \InvalidArgumentException('Eloquent relation row is missing integer line');
             }
         }
     }

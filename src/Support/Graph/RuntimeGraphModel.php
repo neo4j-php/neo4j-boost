@@ -28,9 +28,11 @@ namespace Neo4j\LaravelBoost\Support\Graph;
  * ModelEvent -[:HANDLED_BY]-> Abstract (observer)
  * ModelEvent -[:FOR_MODEL]-> Abstract (Eloquent model)
  * ModelEvent -[:DISPATCHES]-> Abstract ($dispatchesEvents target)
+ * Abstract {is_eloquent_model} -[:ELOQUENT_RELATION {method,type,resolved}]-> Abstract (related model)
  *
  * Abstract is the container lookup key (same concept as make($abstract) / bind($abstract)).
  * Kind is stored on the node as property `kind` (Class, Interface, or AbstractType).
+ * Eloquent models reuse Abstract nodes with is_eloquent_model / table / source / file properties.
  */
 final class RuntimeGraphModel
 {
@@ -105,6 +107,12 @@ final class RuntimeGraphModel
     public const REL_REGISTERS = 'REGISTERS';
 
     public const REL_DISPATCHES = 'DISPATCHES';
+
+    /**
+     * Eloquent relationship between two model Abstract nodes.
+     * Properties: method, type (hasMany/…), resolved, reason, file, line.
+     */
+    public const REL_ELOQUENT_RELATION = 'ELOQUENT_RELATION';
 
     /** Unique property on Route nodes (method + URI). */
     public const ROUTE_KEY = 'key';
@@ -370,6 +378,24 @@ OPTIONAL MATCH path = (root)-[:DEPENDS_ON|IDENTIFIED_AS|RESOLVES_TO*0..8]->(n)
 OPTIONAL MATCH mailer = (m)-[:USES_MAILER]->(:Mailer)
 OPTIONAL MATCH conn = (m)-[:USES_CONNECTION]->(:QueueConnection)
 RETURN m AS mailable, root AS rootInstance, collect(DISTINCT path) AS paths, collect(DISTINCT mailer) AS mailers, collect(DISTINCT conn) AS connections
+CYPHER;
+    }
+
+    /**
+     * Eloquent model through its typed relations, observers, and inbound DI users.
+     */
+    public static function eloquentModelTraversalCypher(): string
+    {
+        return <<<'CYPHER'
+MATCH (m:Abstract {name: $model, is_eloquent_model: true})
+OPTIONAL MATCH (m)-[rel:ELOQUENT_RELATION]->(related:Abstract)
+OPTIONAL MATCH (e:ModelEvent)-[:FOR_MODEL]->(m)
+OPTIONAL MATCH (e)-[:HANDLED_BY]->(observer:Abstract)
+OPTIONAL MATCH (user:Instance)-[:DEPENDS_ON]->(:Dependency)-[:IDENTIFIED_AS]->(m)
+RETURN m AS model,
+       collect(DISTINCT {method: rel.method, type: rel.type, related: related.name, resolved: rel.resolved, reason: rel.reason}) AS relations,
+       collect(DISTINCT observer.name) AS observers,
+       collect(DISTINCT user.name) AS used_by
 CYPHER;
     }
 }

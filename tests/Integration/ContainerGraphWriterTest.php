@@ -446,15 +446,16 @@ class ContainerGraphWriterTest extends TestCase
         $this->writeRows([6 => [$listener('App\\Listeners\\SendEmail'), $listener('App\\Listeners\\NotifySlack'), $listener('App\\Listeners\\SendEmail')]]);
         $recorded = $this->takeGraphWrites();
 
-        $this->assertWroteOnce($recorded, fn () => EventNode::whereKey('App\\Events\\OrderShipped')->delete());
+        $this->assertWroteOnce($recorded, fn () => $this->graph(RuntimeGraphModel::LABEL_EVENT)->delete());
         $this->assertWroteOnce($recorded, fn () => EventNode::create(['key' => 'App\\Events\\OrderShipped', 'name' => 'OrderShipped']));
         $this->assertCount(2, $this->writesLike($recorded, fn () => $handledBy('App\\Listeners\\SendEmail'), sameValues: false));
 
         $this->writeRows([6 => [$listener('App\\Listeners\\WriteAuditLog')]]);
         $recorded = $this->takeGraphWrites();
 
-        $this->assertWroteOnce($recorded, fn () => EventNode::whereKey('App\\Events\\OrderShipped')->delete());
-        $this->assertCount(1, $this->writesLike($recorded, fn () => $handledBy('App\\Listeners\\SendEmail'), sameValues: false));
+        $this->assertWroteOnce($recorded, fn () => $this->graph(RuntimeGraphModel::LABEL_EVENT)->delete());
+        // sameValues true: only the SendEmail attach must be absent (any HANDLED_BY shares Cypher).
+        $this->assertCount(0, $this->writesLike($recorded, fn () => $handledBy('App\\Listeners\\SendEmail')));
         $this->assertWroteOnce($recorded, fn () => $handledBy('App\\Listeners\\WriteAuditLog'));
     }
 
@@ -492,7 +493,7 @@ class ContainerGraphWriterTest extends TestCase
         $this->writeRows([25 => [$observer, $dispatched]]);
         $recorded = $this->takeGraphWrites();
 
-        $this->assertWroteOnce($recorded, fn () => ModelEventNode::whereKey($key)->delete());
+        $this->assertWroteOnce($recorded, fn () => $this->graph(RuntimeGraphModel::LABEL_MODEL_EVENT)->delete());
         $this->assertWroteOnce($recorded, fn () => ModelEventNode::create([
             'key' => $key,
             'name' => 'Invoice created',

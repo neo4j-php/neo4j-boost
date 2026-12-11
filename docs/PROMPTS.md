@@ -4,7 +4,7 @@ Ready-to-use prompts for common Neo4j Boost workflows. Paste them into your MCP-
 
 Replace placeholders like `App\Services\FooService` or label names with values from your project.
 
-**Tools these prompts typically exercise:** `get-schema`, `read-cypher`, `write-cypher`, `list-gds-procedures`, `get-class-dependency-graph`, `contribute-graph-knowledge`.
+**Tools these prompts typically exercise:** `get-schema`, `read-cypher`, `write-cypher`, `list-gds-procedures`, `get-class-dependency-graph`, `get-eloquent-model-graph`, `contribute-graph-knowledge`.
 
 ---
 
@@ -14,6 +14,7 @@ Replace placeholders like `App\Services\FooService` or label names with values f
 - [Querying data](#querying-data)
 - [Writing and updating data](#writing-and-updating-data)
 - [Laravel container dependency graph](#laravel-container-dependency-graph)
+- [Application Model Intelligence](#application-model-intelligence)
 - [Graph Data Science (GDS)](#graph-data-science-gds)
 - [Debugging and diagnostics](#debugging-and-diagnostics)
 
@@ -158,6 +159,26 @@ I am about to refactor App\Services\BillingService. Use get-class-dependency-gra
 ```text
 Static analysis missed that App\Http\Controllers\CheckoutController resolves App\Services\PaymentGateway via app()->make() with a dynamic argument. Use contribute-graph-knowledge to propose a DEPENDS_ON edge from App\Http\Controllers\CheckoutController to App\Services\PaymentGateway with depends_on_type "service_location" and confidence "medium". If confirmation is required, show me the proposal and wait before writing.
 ```
+
+## Application Model Intelligence
+
+> Prerequisite: run `php artisan container:graph` so Eloquent models and `ELOQUENT_RELATION` edges are exported.
+
+### Show relationships for a model
+
+```text
+Use get-eloquent-model-graph for App\Models\Order with direction "both". Summarize its table, Eloquent relationships, unresolved relations, observers, related models, and which application classes use it.
+```
+
+**Expected outcome:** Structured model intelligence (`relationships`, `related_models`, `observers`, `used_by`, `unresolved_relationships`).
+
+### Which models connect to User?
+
+```text
+Use get-eloquent-model-graph for App\Models\User with direction "both". List every related model and whether each link is outbound (defined on User) or inbound (another model points at User).
+```
+
+**Expected outcome:** A related-model list suitable for understanding the domain neighborhood around User.
 
 **Expected outcome:** Either an immediate write (`confidence: high`) or a `confirmation_required` proposal. After you confirm, a retry with `confirmed: true` persists the edge with `source: user`.
 
